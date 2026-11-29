@@ -99,6 +99,8 @@ class DemoSettings(T.Settings):
 
 
 T.Settings = DemoSettings
+T.updater.check = lambda *a, **k: None        # no update marker in a screenshot
+T.updater.cleanup = lambda *a, **k: False
 glib.find_games = lambda on_progress=None: list(games)
 engine_mod.running_images = lambda: (set(), set())
 ui.confirm = lambda *a, **k: False            # a screenshot run changes nothing

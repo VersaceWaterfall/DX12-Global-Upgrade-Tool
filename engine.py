@@ -39,7 +39,7 @@ from agility import (BACKUP_EXT, CORE, PATCH_EXT, ST_BROKEN, ST_TIDY,
                      ST_UPDATE, line_of)
 from sdk_store import STORE_DIR, StoreError, sha1_of
 
-TOOL_VERSION = "3.0.0"
+TOOL_VERSION = "3.1.0"
 MANIFEST_PATH = os.path.join(STORE_DIR, "dx12_manifest.json")
 NEW_EXT = ".vw_new"
 

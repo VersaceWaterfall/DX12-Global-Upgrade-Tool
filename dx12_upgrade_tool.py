@@ -8,6 +8,7 @@ The window. Everything that decides or changes anything lives elsewhere:
     engine.py      plans and performs changes, under one invariant
     game_library   launcher discovery + icons
     cover_art      box art + game/software classification
+    updater.py     the tool updating itself from its GitHub releases
     ui_kit         theme, scaling, buttons, dialogs
 
 WORKFLOW (the point of the v3 redesign): open the app and it has already read
@@ -27,6 +28,7 @@ import json
 import math
 import os
 import random
+import subprocess
 import sys
 import threading
 import time
@@ -50,11 +52,12 @@ import engine as engine_mod
 import game_library as glib
 import sdk_store
 import ui_kit as ui
+import updater
 from agility import (ST_BROKEN, ST_CURRENT, ST_FORCED, ST_NOSDK, ST_TIDY,
                      ST_UNKNOWN, ST_UPDATE, ST_WINDOWS)
 from ui_kit import Scale, font
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 SETTINGS_PATH = os.path.join(sdk_store.STORE_DIR, "settings.json")
 LOG_DIR = os.path.join(sdk_store.STORE_DIR, "logs")
 MAX_LOG_LINES = 2000
@@ -86,6 +89,7 @@ class Settings(dict):
         "geometry": None,
         "extra_roots": [],         # installs found by deep / folder scans
         "log_open": False,
+        "check_updates": True,     # ask GitHub at start-up for a newer version
     }
 
     def __init__(self, path=SETTINGS_PATH):
@@ -226,6 +230,8 @@ class App(tk.Tk):
         self._last_summary = ""
         self._hint = ""
         self._online = None              # None unknown / True / False
+        self._update = None              # updater.Release, once a newer one is known
+        self._updating = False           # the tool is replacing itself
         self._glitch_next = 0.0
         self._glitch_frames = 0
         self.card_w = Scale.px(150)
@@ -307,6 +313,8 @@ class App(tk.Tk):
         self.menu_btn.pack(side="right")
         self.rescan_btn = ui.button(right, " ↻ RESCAN ", self.scan_library, "ghost", 8)
         self.rescan_btn.pack(side="right", padx=px(6))
+        # packed only once a newer version of the tool is known (_update_checked)
+        self.update_btn = ui.button(right, "", self._update_dialog, "amber", 8)
 
         ro = tk.Frame(top, bg=ui.BG2)
         ro.pack(side="right", padx=px(14))
@@ -637,7 +645,193 @@ class App(tk.Tk):
         self.log(f"Display scale {Scale._factor:.2f}x "
                  f"(requested {Scale.requested:.2f}x)", "dim")
         threading.Thread(target=self._refresh_feed, daemon=True).start()
+        threading.Thread(target=self._update_housekeeping, daemon=True).start()
         self.scan_library()
+
+    # ── the tool updating itself (never silent — the rules are in updater.py) ─
+    def _update_housekeeping(self):
+        """Worker, at start-up: tidy up after an update, then look for one."""
+        try:
+            if getattr(sys, "frozen", False) and updater.cleanup(sys.executable):
+                self._ui(self._just_updated)
+        except Exception:
+            pass
+        if self.settings.get("check_updates", True):
+            self._check_update()
+
+    def _just_updated(self):
+        self._last_summary = f"✓ Updated — this is now v{APP_VERSION}"
+        self.log(self._last_summary, "ok")
+        self._refresh_actionbar()
+
+    def _check_update(self, announce=False):
+        """Worker. `announce` = the user asked, so say what was found."""
+        try:
+            rel, err = updater.check(APP_VERSION), None
+        except updater.UpdateError as e:
+            rel, err = None, str(e)
+        except Exception as e:                     # an update check must never matter
+            rel, err = None, str(e) or type(e).__name__
+        self._ui(lambda: self._update_checked(rel, err, announce))
+
+    def _update_checked(self, rel, err, announce):
+        if announce:
+            self._hint = ""
+            self._refresh_actionbar()
+        if err:
+            self.log(f"Could not look for a newer version of this tool ({err})", "dim")
+            if announce:
+                ui.inform(self, "Update check",
+                          "GitHub could not be asked about a newer version.",
+                          tone="amber", detail=err)
+            return
+        self._update = rel
+        if rel is None:
+            self.update_btn.pack_forget()
+            if announce:
+                ui.inform(self, "Up to date",
+                          f"This is the newest version of the tool (v{APP_VERSION}).")
+            return
+        self.log(f"Version {rel.version} of this tool is available "
+                 f"(this is {APP_VERSION})", "warn")
+        self._paint_update_btn()
+        if announce:
+            self._update_dialog()
+
+    def _paint_update_btn(self):
+        rel = self._update
+        if rel is None:
+            return
+        ui.set_enabled(self.update_btn, not self._updating)
+        self.update_btn.config(text=" ↑ UPDATING… " if self._updating
+                               else f" ↑ UPDATE v{rel.version} ")
+        if not self.update_btn.winfo_manager():
+            self.update_btn.pack(side="right")
+
+    def _menu_update(self):
+        if self._update is not None:
+            self._update_dialog()
+            return
+        self._status("Looking for a newer version of this tool…")
+        threading.Thread(target=self._check_update, args=(True,), daemon=True).start()
+
+    def _update_dialog(self):
+        rel = self._update
+        if rel is None or self._updating:
+            return
+        exe, why = updater.install_target()
+        can = exe is not None and bool(rel.exe_url)
+        px = Scale.px
+        m = ui.Modal(self, "Update available", "amber", width=560)
+        m.text(f"Version {rel.version} of DX12 Upgrade Tool is out. "
+               f"This is {APP_VERSION}.")
+        if rel.summary:
+            m.text(rel.summary, ui.TEXT_DIM, 8)
+        if can:
+            size = f" ({rel.exe_size / 1e6:.1f} MB)" if rel.exe_size else ""
+            m.text(f"DOWNLOAD AND RESTART fetches {updater.ASSET_NAME}{size} from "
+                   f"this project's GitHub releases, checks it against the "
+                   f"published SHA-256, replaces this copy and reopens the tool. "
+                   f"Your settings, SDK library and backups are not touched.",
+                   ui.TEXT_DIM, 8)
+            ui.button(m.bar, "  DOWNLOAD AND RESTART  ", lambda: m.finish("install"),
+                      "primary", 9).pack(side="right")
+        else:
+            reason = why or "this release has no Windows build attached"
+            m.text(f"This copy can't replace itself ({reason}). The release page "
+                   f"has the download.", ui.TEXT_DIM, 8)
+        ui.button(m.bar, "  RELEASE PAGE  ", lambda: self._open_url(rel.page_url),
+                  "primary" if not can else "ghost", 9).pack(side="right", padx=px(8))
+        ui.button(m.bar, "  NOT NOW  ", lambda: m.finish(None), "ghost", 9).pack(
+            side="right")
+        # deliberately no <Return> binding: installing takes a deliberate click
+        if m.run() == "install":
+            self._start_update(rel, exe)
+
+    def _start_update(self, rel, exe):
+        if self._updating:
+            return
+        if self.running:
+            ui.inform(self, "One thing at a time",
+                      "Games are being changed right now. Update the tool when "
+                      "that has finished.", tone="amber")
+            return
+        self._updating = True
+        self._paint_update_btn()
+        self._refresh_actionbar()
+        self.log(f"Downloading version {rel.version} of this tool", "head")
+        threading.Thread(target=self._update_worker, args=(rel, exe),
+                         daemon=True).start()
+
+    def _update_worker(self, rel, exe):
+        tmp = exe + updater.UPDATE_EXT
+        try:
+            def progress(done, total):
+                pct = f"{done * 100 // total}%" if total else f"{done // 1024} KB"
+                self._status(f"Downloading version {rel.version} of the tool…  {pct}")
+            updater.download(rel, tmp, progress=progress)
+        except Exception as e:                     # UpdateError or anything else
+            err = str(e) or type(e).__name__
+            self._ui(lambda: self._update_failed(rel, err))
+            return
+        self._ui(lambda: self._finish_update(rel, exe, tmp))
+
+    def _finish_update(self, rel, exe, tmp):
+        """UI thread, so nothing else can start between the swap and the exit."""
+        self.log("Download matches its published SHA-256", "ok")
+        try:
+            if self.running:                       # guarded against; belt and braces
+                raise updater.UpdateError("games are being changed right now")
+            updater.swap(tmp, exe)
+        except updater.UpdateError as e:
+            updater._remove(tmp)
+            self._update_failed(rel, str(e))
+            return
+        self.log(f"Version {rel.version} is in place — restarting", "ok")
+        self._save_state()                         # before the new copy reads it
+        try:
+            updater.relaunch(exe)
+        except updater.UpdateError as e:
+            self._updating = False
+            self._hint = ""
+            self.update_btn.pack_forget()          # this copy is already replaced
+            self._update = None
+            self._refresh_actionbar()
+            self.log(f"Could not restart: {e}", "warn")
+            ui.inform(self, "Update installed",
+                      f"Version {rel.version} is in place, but it could not be "
+                      f"started automatically. Close this window and open the "
+                      f"tool again.", tone="amber", detail=str(e))
+            return
+        self._quit_after_update()
+
+    def _quit_after_update(self):
+        self.destroy()
+
+    def _update_failed(self, rel, err):
+        self._updating = False
+        self._hint = ""
+        self._paint_update_btn()
+        self._refresh_actionbar()
+        self.log(f"The tool was not updated: {err}", "err")
+        if ui.confirm(self, "Update not installed",
+                      "The new version could not be installed. This copy is "
+                      "unchanged and still works.", detail=err,
+                      ok="RELEASE PAGE", cancel="CLOSE", tone="red"):
+            self._open_url(rel.page_url)
+
+    def _open_url(self, url):
+        """Open a web page in the user's own browser. Explorer hands the link
+        to the desktop shell, so the browser does not inherit our elevation."""
+        if not url.startswith(updater.RELEASES_URL):
+            url = updater.RELEASES_URL
+        try:
+            subprocess.Popen(["explorer.exe", url])
+        except OSError:
+            try:
+                os.startfile(url)
+            except OSError as ex:
+                self.log(f"Could not open {url}: {ex}", "warn")
 
     def _refresh_feed(self, announce=False):
         try:
@@ -1380,6 +1574,8 @@ class App(tk.Tk):
 
         if self.running:
             summary = "Working…"
+        elif self._updating:
+            summary = "Updating the tool…"
         elif self.scanning and not self.entries:
             summary = "Reading your library…"
         elif not self.entries:
@@ -1402,7 +1598,7 @@ class App(tk.Tk):
                 summary += f"   ({len(sel)} of {offered} selected)"
         self.sum_label.config(text=summary)
 
-        if sel and not self.running and not self.scanning:
+        if sel and not self.running and not self.scanning and not self._updating:
             verbs = []
             if kinds.get("repair"):
                 verbs.append("REPAIR")
@@ -1418,6 +1614,7 @@ class App(tk.Tk):
         else:
             ui.set_enabled(self.go_btn, False)
             label = ("  WORKING…  " if self.running else
+                     "  UPDATING…  " if self._updating else
                      "  ALL GOOD  ✓  " if self.entries and not offered else
                      "  NOTHING SELECTED  " if offered else "  …  ")
             ui.restyle(self.go_btn, "primary", label)
@@ -1427,8 +1624,8 @@ class App(tk.Tk):
         ui.set_enabled(self.sel_none_btn, can_sel)
         modified = any(self.engine.modified(e.ga) for e in vis)
         ui.set_enabled(self.restore_btn, modified and not self.running
-                       and not self.scanning)
-        if not self.running and not self.scanning:
+                       and not self.scanning and not self._updating)
+        if not self.running and not self.scanning and not self._updating:
             self.hint_label.config(text=self._hint or self._last_summary,
                                    fg=ui.TEXT_DIM)
         self._draw_progress()
@@ -1895,6 +2092,9 @@ class App(tk.Tk):
     def _execute(self, actions):
         if self.running or not actions:
             return
+        if self._updating:                         # about to restart; start nothing
+            self._status("The tool is updating itself — one moment…")
+            return
         roots = sorted({a.root for a in actions})
         for r in roots:
             e = self.entries.get(os.path.normcase(os.path.normpath(r)))
@@ -1994,6 +2194,9 @@ class App(tk.Tk):
         m.add_separator()
         m.add_command(label="▤  SDK versions & library…", command=self._open_versions)
         m.add_command(label="⚙  Settings…", command=self._open_settings)
+        m.add_command(label=(f"↑  Update to v{self._update.version}…"
+                             if self._update is not None else "↑  Check for updates"),
+                      command=self._menu_update)
         m.add_separator()
         m.add_command(label="▸  Open log folder", command=lambda: self._open_path(LOG_DIR))
         m.add_command(label="?  Read me", command=lambda: self._open_path(
@@ -2167,26 +2370,44 @@ class App(tk.Tk):
         if cur not in ("stable", "preview"):
             pin.insert(0, str(cur))
 
+        # Height matters here: this dialog must fit a 700-unit-tall screen (the
+        # Scale fit cap), so each section below is kept to as few rows as it
+        # can be. Adding a row means taking one away somewhere.
         ui.hline(m.body).pack(fill="x", pady=px(6))
         m.text("DISPLAY", ui.AMBER, 9, pady=2)
-        m.text(f"Scale factor (blank = follow Windows; now {Scale._factor:.2f}x). "
-               f"Applies the next time the app starts.", ui.TEXT_DIM, 8, pady=2)
-        scale = tk.Entry(m.body, font=font(9), bg="#0A0005", fg=ui.TEXT, width=8,
+        srow = tk.Frame(m.body, bg=ui.BG)
+        srow.pack(fill="x", pady=(0, px(4)))
+        tk.Label(srow, text="Scale factor", font=font(8), fg=ui.TEXT,
+                 bg=ui.BG).pack(side="left")
+        scale = tk.Entry(srow, font=font(9), bg="#0A0005", fg=ui.TEXT, width=8,
                          insertbackground=ui.AMBER, relief="flat",
                          highlightbackground=ui.BORDER2, highlightthickness=px(1))
-        scale.pack(anchor="w", pady=(0, px(6)))
+        scale.pack(side="left", padx=px(8))
+        tk.Label(srow, text=f"blank = follow Windows · now {Scale._factor:.2f}x · "
+                            f"applies next start", font=font(8), fg=ui.TEXT_DIM,
+                 bg=ui.BG).pack(side="left")
         if self.settings.get("scale"):
             scale.insert(0, str(self.settings["scale"]))
 
         ui.hline(m.body).pack(fill="x", pady=px(6))
-        m.text("WINDOWS DEVELOPER MODE", ui.AMBER, 9, pady=2)
+        m.text("UPDATES TO THIS TOOL", ui.AMBER, 9, pady=2)
+        upd = tk.BooleanVar(value=bool(self.settings.get("check_updates", True)))
+        tk.Checkbutton(m.body, text="Look for a newer version at start-up "
+                                    "(never installs by itself)",
+                       variable=upd, font=font(9, True), bg=ui.BG, fg=ui.TEXT,
+                       selectcolor=ui.BG3, activebackground=ui.BG,
+                       activeforeground=ui.AMBER, anchor="w").pack(fill="x")
+
+        ui.hline(m.body).pack(fill="x", pady=px(6))
+        dmhead = tk.Frame(m.body, bg=ui.BG)
+        dmhead.pack(fill="x", pady=px(2))
+        tk.Label(dmhead, text="WINDOWS DEVELOPER MODE", font=font(9), fg=ui.AMBER,
+                 bg=ui.BG, anchor="w").pack(side="left")
+        dmbtn = ui.button(dmhead, "", None, "ghost", 8, pady=2)
+        dmbtn.pack(side="right")
         dm = tk.Label(m.body, text="", font=font(8), fg=ui.TEXT_DIM, bg=ui.BG,
                       justify="left", anchor="w", wraplength=px(540))
         dm.pack(fill="x")
-        dmrow = tk.Frame(m.body, bg=ui.BG)
-        dmrow.pack(fill="x", pady=px(4))
-        dmbtn = ui.button(dmrow, "", None, "ghost", 8)
-        dmbtn.pack(side="left")
 
         def paint_dm():
             state = engine_mod.developer_mode_enabled()
@@ -2234,6 +2455,7 @@ class App(tk.Tk):
             self.settings["force_enabled"] = bool(force.get())
             self.settings["force_target"] = t or "preview"
             self.settings["scale"] = scv
+            self.settings["check_updates"] = bool(upd.get())
             self.settings.save()
             m.finish(True)
 
@@ -2261,6 +2483,11 @@ class App(tk.Tk):
                               ok="QUIT ANYWAY", cancel="KEEP WORKING", tone="red",
                               ok_kind="danger"):
                 return
+        self._save_state()
+        self._alive = False
+        self.destroy()
+
+    def _save_state(self):
         try:
             self.settings["geometry"] = self.geometry()
             self.settings.save()
@@ -2268,8 +2495,6 @@ class App(tk.Tk):
             self.engine.manifest.save()
         except Exception:
             pass
-        self._alive = False
-        self.destroy()
 
     def destroy(self):
         self._alive = False

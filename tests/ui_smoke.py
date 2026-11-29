@@ -25,12 +25,14 @@ import engine as engine_mod                      # noqa: E402
 import game_library as glib                      # noqa: E402
 import pe_factory as pf                          # noqa: E402
 import ui_kit as ui                              # noqa: E402
+import updater                                   # noqa: E402
 import dx12_upgrade_tool as T                    # noqa: E402
 from agility import BACKUP_EXT, PATCH_EXT        # noqa: E402
 from sdk_store import sha1_of                    # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix="vw_ui_")
 results, informs = [], []
+opened, upd_calls, upd_confirms = [], [], []     # self-update: pages, steps, dialogs
 
 
 def check(label, cond, detail=""):
@@ -81,11 +83,23 @@ REAL_CONFIRM, REAL_INFORM = ui.confirm, ui.inform     # exercised for real in t8
 ui.confirm = lambda *a, **k: True
 ui.inform = lambda parent, title, message, **k: informs.append((title, message))
 
+# The tool's own updater: GitHub is never asked, and nothing real is replaced.
+FAKE_REL = updater.Release(
+    "9.9.9", summary="A newer build, for the smoke test.",
+    exe_url=f"{updater.DOWNLOAD_PREFIX}v9.9.9/{updater.ASSET_NAME}",
+    exe_size=12_345_678, exe_sha256="0" * 64)
+REAL_SWAP = updater.swap
+updater.check = lambda current, **k: FAKE_REL
+updater.cleanup = lambda exe, **k: False
+updater.relaunch = lambda exe: upd_calls.append("relaunch")
+
 app = T.App()
 app.engine.manifest = engine_mod.Manifest(os.path.join(TMP, "manifest.json"))
 app.engine.inbox = sandbox.INBOX
 app.meta.resolve_appid = lambda name: None        # no artwork lookups
 app.meta.save = lambda: None
+app._open_url = opened.append                     # no browser
+app._quit_after_update = lambda: upd_calls.append("quit")
 
 
 def by_name(n):
@@ -416,6 +430,115 @@ def t12():
           "India" in names and names["India"].launcher == "Folder",
           str(sorted(names)))
     check("its update is offered", T.view_state(names["India"]) == "update")
+    t13()
+
+
+def _buttons(m):
+    import tkinter as tk
+    return [w for w in _walk(m) if isinstance(w, tk.Button)] if m is not None else []
+
+
+def _button(m, label):
+    return next((b for b in _buttons(m) if label in str(b.cget("text"))), None)
+
+
+def t13():
+    print("\n== the tool updating itself ==")
+    label = str(app.update_btn.cget("text"))
+    check("a newer version shows as a marker in the top bar",
+          app.update_btn.winfo_manager() == "pack" and "9.9.9" in label, label)
+    check("nothing was downloaded or replaced on its own", upd_calls == [],
+          str(upd_calls))
+    seen = {}
+
+    def look():
+        m = _modal()
+        seen["labels"] = [str(b.cget("text")) for b in _buttons(m)]
+        page = _button(m, "RELEASE PAGE")
+        if page is not None:
+            page.invoke()
+        if m is not None:
+            m.finish(None)
+    app.after(500, look)
+    app._update_dialog()                          # run from source: can't self-replace
+    labels = seen.get("labels") or []
+    check("from source the dialog offers the release page, not an install",
+          any("RELEASE PAGE" in t for t in labels)
+          and not any("DOWNLOAD" in t for t in labels), str(labels))
+    check("the release page link is this project's",
+          bool(opened) and opened[-1].startswith(updater.RELEASES_URL), str(opened))
+
+    # Now as the frozen exe would see it, with only the network stubbed out.
+    exe = os.path.join(TMP, "DX12_Global_Upgrade_Tool.exe")
+    with open(exe, "wb") as f:
+        f.write(b"MZ old")
+    updater.install_target = lambda: (exe, "")
+
+    def fake_download(rel, dest, get=None, progress=None, timeout=60):
+        upd_calls.append("download")
+        if progress:
+            progress(rel.exe_size // 2, rel.exe_size)
+        with open(dest, "wb") as f:
+            f.write(b"MZ new")
+        return dest
+    updater.download = fake_download
+    updater.swap = lambda new, old: (upd_calls.append("swap"), REAL_SWAP(new, old))[1]
+
+    def press_install():
+        m = _modal()
+        btn = _button(m, "DOWNLOAD AND RESTART")
+        seen["install"] = btn is not None
+        if btn is not None:
+            btn.invoke()
+        elif m is not None:
+            m.finish(None)
+    app.after(500, press_install)
+    app._update_dialog()
+    check("as the exe the dialog offers DOWNLOAD AND RESTART", seen.get("install"))
+    wait(lambda: "quit" in upd_calls, lambda: t14(exe))
+
+
+def t14(exe):
+    check("update = download, swap, restart, quit — in that order",
+          upd_calls == ["download", "swap", "relaunch", "quit"], str(upd_calls))
+    with open(exe, "rb") as f:
+        new = f.read()
+    with open(exe + updater.OLD_EXT, "rb") as f:
+        old = f.read()
+    check("the new copy is in place; the old one waits for the next start",
+          new == b"MZ new" and old == b"MZ old"
+          and not os.path.exists(exe + updater.UPDATE_EXT))
+
+    print("\n== an update that fails verification ==")
+    app._updating = False                         # the stubbed quit left us running
+    app._paint_update_btn()
+    app._refresh_actionbar()
+    del upd_calls[:]
+
+    def bad_download(rel, dest, **k):
+        upd_calls.append("download")
+        raise updater.UpdateError("the download does not match its published "
+                                  "SHA-256 and was discarded")
+    updater.download = bad_download
+    ui.confirm = lambda parent, title, message, **k: (
+        upd_confirms.append((title, k.get("detail"))), False)[1]
+    offered = app.go_btn._on
+    app._start_update(FAKE_REL, exe)
+    app._execute(by_name("India").plan)
+    check("games can't be changed while the tool replaces itself",
+          offered and app._updating and not app.go_btn._on and not app.running,
+          f"offered={offered} updating={app._updating} running={app.running}")
+    wait(lambda: bool(upd_confirms), lambda: t15(exe))
+
+
+def t15(exe):
+    check("it is refused once, with the reason, and nothing is swapped",
+          upd_calls == ["download"] and len(upd_confirms) == 1
+          and "SHA-256" in str(upd_confirms[0][1]), f"{upd_calls} {upd_confirms}")
+    with open(exe, "rb") as f:
+        check("the installed copy is untouched", f.read() == b"MZ new")
+    check("the tool carries on working afterwards",
+          not app._updating and app.update_btn._on and not app.running)
     finish()
 
 
