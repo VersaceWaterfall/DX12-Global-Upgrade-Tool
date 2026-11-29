@@ -226,6 +226,9 @@ through `self._loop`, which stops once `_alive` is False.
   installs named after well-known games, fetches real covers by Steam app id,
   and redirects settings / caches / logs to a temp folder. It stages under
   `C:\DemoLibrary` so no user name appears in the path shown on screen.
+- `docs/banner.png` (top of README.md) and `docs/social-preview.png` come from
+  `tools/make_banner.ps1` (GDI+, app palette + Courier New). The social preview
+  is uploaded by hand in the repository's Settings; GitHub has no API for it.
 - `.github/workflows/ci.yml`: every push and PR runs the unit tests and
   `tests/ui_smoke.py` on `windows-latest`, then builds the exe, **starts it**
   (waits for its own log to report the SDK feed and the first scan — a

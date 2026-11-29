@@ -1,4 +1,6 @@
-<h1 align="center">DX12 Upgrade Tool</h1>
+<p align="center">
+  <img src="docs/banner.png" alt="DX12 Upgrade Tool, by VERSACE WATERFALL" width="100%">
+</p>
 
 <p align="center">
   <b>See which DirectX 12 runtime every game on your PC really loads —<br>
@@ -6,15 +8,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/releases/latest"><img src="https://img.shields.io/github/v/release/VersaceWaterfall/DX12-Global-Upgrade-Tool?label=release&color=EE0000&labelColor=0C0610" alt="Latest release"></a>
-  <a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/actions/workflows/ci.yml"><img src="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-EE0000?labelColor=0C0610" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/dependencies-none-EE0000?labelColor=0C0610" alt="No dependencies">
-  <a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/releases"><img src="https://img.shields.io/github/downloads/VersaceWaterfall/DX12-Global-Upgrade-Tool/total?color=EE0000&labelColor=0C0610" alt="Downloads"></a>
+  <a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/releases/latest"><img src="https://img.shields.io/github/v/release/VersaceWaterfall/DX12-Global-Upgrade-Tool?style=flat-square&label=release&color=EE0000&labelColor=0C0610" alt="Latest release"></a>
+  <a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VersaceWaterfall/DX12-Global-Upgrade-Tool/ci.yml?branch=main&style=flat-square&label=tests%20%2B%20build&labelColor=0C0610" alt="Tests and build"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-EE0000?style=flat-square&labelColor=0C0610" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/dependencies-none-EE0000?style=flat-square&labelColor=0C0610" alt="No dependencies">
+  <a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/releases"><img src="https://img.shields.io/github/downloads/VersaceWaterfall/DX12-Global-Upgrade-Tool/total?style=flat-square&color=EE0000&labelColor=0C0610" alt="Downloads"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/releases/latest"><b>⬇&nbsp; Download the latest release</b></a>
+  <a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/releases/latest/download/DX12_Global_Upgrade_Tool.exe"><img src="https://img.shields.io/badge/DOWNLOAD%20FOR%20WINDOWS-EE0000?style=for-the-badge" alt="Download DX12_Global_Upgrade_Tool.exe" height="42"></a>
+  <br>
+  <sub><a href="https://github.com/VersaceWaterfall/DX12-Global-Upgrade-Tool/releases/latest">Release notes and checksum</a> · Windows 10 / 11 · one file, nothing to install</sub>
 </p>
 
 <p align="center">
