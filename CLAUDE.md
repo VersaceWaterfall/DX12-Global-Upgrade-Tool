@@ -233,9 +233,10 @@ through `self._loop`, which stops once `_alive` is False.
   it as an artifact. Pushing a tag `v*` additionally publishes a GitHub Release
   with the exe and a `.sha256`, using `docs/release-notes/<tag>.md` as the
   body when it exists.
-- Step output that matters (smoke-test results, the exe's start-up log, its
-  SHA-256) is written to the run **summary**, which is readable without
-  signing in; raw logs are not.
+- Step output that matters (smoke-test verdict, the exe's start-up check, its
+  SHA-256) is raised as **annotations** — the only step output GitHub shows
+  on a run page without signing in. The fuller version goes to the run
+  summary; summaries and raw logs both need a sign-in.
 - **Cutting a release:** bump `APP_VERSION` (dx12_upgrade_tool.py) and
   `TOOL_VERSION` (engine.py) to `X.Y.Z` — CI refuses a tag that doesn't match
   both — update the READMEs, add `docs/release-notes/vX.Y.Z.md`, merge to

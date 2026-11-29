@@ -54,8 +54,15 @@ jobs:
           $fence = '```'
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value @(
             '### Window smoke test', '', "${fence}text", $out, $fence)
-          if ($code -ne 0) {
-            Write-Host "::error::The window smoke test failed. See the run summary."
+          # Annotations are the only step output visible without signing in.
+          $lines = @(Get-Content ui_smoke.log -Encoding utf8)
+          $verdict = $lines | Where-Object { $_ -match '^UI SMOKE:' } | Select-Object -Last 1
+          if (-not $verdict) { $verdict = ($lines | Select-Object -Last 3) -join ' | ' }
+          if ($code -eq 0) {
+            Write-Host "::notice title=Window smoke test::$verdict"
+          } else {
+            $fails = ($lines | Where-Object { $_ -match '\[FAIL\]' } | Select-Object -First 6) -join ' | '
+            Write-Host "::error title=Window smoke test::$verdict $fails"
           }
           exit $code
 
@@ -120,9 +127,11 @@ jobs:
             "| Finished its first scan | $scan |", '',
             "${fence}text", $text, $fence)
           if (-not ($alive -and $scan -and $feed)) {
-            Write-Host "::error::The built exe did not start cleanly (running=$alive, feed=$feed, scan=$scan). See the run summary."
+            $tail = (($text -split "`n") | Where-Object { $_.Trim() } | Select-Object -Last 4) -join ' | '
+            Write-Host "::error title=Built exe::Did not start cleanly (running=$alive, feed=$feed, scan=$scan). $tail"
             exit 1
           }
+          Write-Host "::notice title=Built exe::Started, read the SDK feed and finished its first library scan."
           exit 0
 
       - name: Checksum
@@ -136,7 +145,7 @@ jobs:
             '### DX12_Global_Upgrade_Tool.exe', '',
             "- Size: $mb MB",
             ('- SHA-256: `' + $hash + '`'))
-          Write-Host "SHA-256: $hash"
+          Write-Host "::notice title=DX12_Global_Upgrade_Tool.exe::$mb MB, SHA-256 $hash"
 
       - uses: actions/upload-artifact@v7
         with:
