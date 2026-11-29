@@ -1,0 +1,15 @@
+# build output — the exe is a release artifact, not source
+build/
+dist/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+
+# machine-local agent settings
+.claude/settings.local.json
+
+# never-committed runtime leftovers
+*.vw_new
+*.part
