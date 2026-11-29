@@ -226,15 +226,21 @@ through `self._loop`, which stops once `_alive` is False.
   installs named after well-known games, fetches real covers by Steam app id,
   and redirects settings / caches / logs to a temp folder. It stages under
   `C:\DemoLibrary` so no user name appears in the path shown on screen.
-- `.github/workflows/ci.yml`: every push and PR runs the unit tests on
-  `windows-latest`, then builds the exe and uploads it as an artifact. Pushing
-  a tag `v*` additionally publishes a GitHub Release with the exe and a
-  `.sha256`, using `docs/release-notes/<tag>.md` as the body when it exists.
+- `.github/workflows/ci.yml`: every push and PR runs the unit tests and
+  `tests/ui_smoke.py` on `windows-latest`, then builds the exe, **starts it**
+  (waits for its own log to report the SDK feed and the first scan — a
+  `--noconsole` exe that crashes at start-up shows only a dialog) and uploads
+  it as an artifact. Pushing a tag `v*` additionally publishes a GitHub Release
+  with the exe and a `.sha256`, using `docs/release-notes/<tag>.md` as the
+  body when it exists.
+- Step output that matters (smoke-test results, the exe's start-up log, its
+  SHA-256) is written to the run **summary**, which is readable without
+  signing in; raw logs are not.
 - **Cutting a release:** bump `APP_VERSION` (dx12_upgrade_tool.py) and
-  `TOOL_VERSION` (engine.py), update the READMEs, add
-  `docs/release-notes/vX.Y.Z.md`, merge to `main`, then
-  `git tag vX.Y.Z && git push origin vX.Y.Z`. No local credentials or `gh`
-  needed — CI does the build and the publishing.
+  `TOOL_VERSION` (engine.py) to `X.Y.Z` — CI refuses a tag that doesn't match
+  both — update the READMEs, add `docs/release-notes/vX.Y.Z.md`, merge to
+  `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`. No local
+  credentials or `gh` needed — CI does the build and the publishing.
 - `dist/`, `build/`, `*.spec` and `.claude/settings.local.json` are ignored.
 
 ## Owner decisions (do not relitigate)
