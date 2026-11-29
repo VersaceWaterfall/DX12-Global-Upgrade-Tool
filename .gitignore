@@ -13,3 +13,6 @@ __pycache__/
 # never-committed runtime leftovers
 *.vw_new
 *.part
+*.vw_old
+*.vw_update
+harness/

@@ -1,6 +1,6 @@
 # CLAUDE.md — DX12 Upgrade Tool v3
 
-Orientation file for AI assistants. Read this instead of the ~5,300 lines of
+Orientation file for AI assistants. Read this instead of the ~6,400 lines of
 source; open a source file only for the region you need to change.
 
 ---
@@ -43,20 +43,22 @@ ever doubt it, re-run that experiment before changing engine behaviour.
 
 | File | ~Lines | Role |
 |---|---|---|
-| `dx12_upgrade_tool.py` | 1,560 | The window (class `App`). UI only. |
+| `dx12_upgrade_tool.py` | 2,320 | The window (class `App`). UI only. |
 | `ui_kit.py` | 280 | Palette, `Scale`, `font()`, buttons, themed dialogs |
 | `agility.py` | 760 | PE reader, loader model, verdicts, plain-language text |
 | `engine.py` | 620 | Manifest, planning, every write path |
 | `sdk_store.py` | 520 | SDK library, NuGet index, HTTP-range zip fetch, validation |
+| `updater.py` | 330 | The tool updating itself: check, verified download, swap, relaunch |
 | `game_library.py` | 990 | Launcher discovery, icons, PE machine, file version |
 | `cover_art.py` | 510 | Covers via GDI+, game/software classification |
-| `tests/` | 1,300 | unittest suites + `ui_smoke.py` + `pe_factory.py` |
+| `tests/` | 1,900 | unittest suites + `ui_smoke.py` + `update_harness.py` + `pe_factory.py` |
 | `legacy/` | — | The v2 UI, kept for reference only. Not imported, not built. |
 
 **Hard constraint: standard library only.** No `requests`, Pillow, `vdf`.
 Single dependency-free `.exe`.
 
-No Tk in `agility` / `engine` / `sdk_store` / `game_library` / `cover_art`.
+No Tk in `agility` / `engine` / `sdk_store` / `updater` / `game_library` /
+`cover_art`.
 
 ---
 
@@ -141,6 +143,41 @@ declares exactly what its executable declares.
   `refresh_versions()` does.
 - `get=` is injectable — tests serve a fake NuGet.
 
+## updater.py — the tool updating itself (not the games)
+
+Flow: `check(APP_VERSION)` at start-up → amber `↑ UPDATE vX` marker left of
+RESCAN → click → dialog → **DOWNLOAD AND RESTART** → `download()` → `swap()` →
+`relaunch()` → quit → next start runs `cleanup()`.
+
+- **Never silent** (owner decision, 2026-11-29). The exe is unsigned and runs
+  elevated; a SHA-256 from the same GitHub account proves integrity, not
+  authorship. So: marker, click, confirm — and no `<Return>` binding on the
+  install button.
+- **The source is pinned in code** (`REPO`, `ASSET_NAME`, HTTPS, and
+  `parse_release` only accepts an asset whose URL is *exactly*
+  `…/releases/download/<tag>/<name>`). **Do not add an env var, setting or
+  switch that redirects it, not even for testing** — an elevated process reads
+  the unelevated user's environment. `test_the_update_source_is_pinned` guards
+  this.
+- `download()` needs a published checksum (API `digest` and/or the `.sha256`
+  asset; both present must agree), exact size, `MZ`, then SHA-256. Anything
+  else → `UpdateError`, nothing left on disk.
+- `swap()`: a running exe can be renamed, not overwritten. `<exe>.vw_update` →
+  verified; running copy → `<exe>.vw_old`; new → in place. Second rename
+  failing undoes the first. `_replace` retries `PermissionError` (virus
+  scanner reading the new exe).
+- `relaunch()`: PyInstaller ≥ 6.9 treats a child started from `sys.executable`
+  as a worker sharing the parent's `_MEI` folder, which the exiting copy
+  deletes. Hence `PYINSTALLER_RESET_ENVIRONMENT=1` + `SetDllDirectoryW(None)`.
+- `install_target()` is `(None, why)` when run from source or when the exe's
+  folder isn't writable; the dialog then offers the release page only.
+- In the window: `_updating` blocks `_execute` (nothing may start between
+  swap and exit) and `_start_update` refuses while `running`.
+- `get=` is injectable, as in `sdk_store`.
+- The first paragraph of `docs/release-notes/<tag>.md` is what the update
+  dialog shows (`summary_of`): keep it one plain sentence.
+- v3.0.0 has no updater; those users update by hand once.
+
 ## Discovery, art, icons (unchanged from v2 — details in the source headers)
 
 - `glib.find_games()` reads launcher manifests (Steam `.acf`, Epic `.item`,
@@ -167,7 +204,7 @@ Workflow goal: **open → already scanned → one button.** No "fetch first", no
 modes. Startup runs `scan_library()` and `_refresh_feed()` immediately.
 
 ```
-top bar      glitch title · WINDOWS DX12 / LATEST SDK read-outs · RESCAN · MENU
+top bar      glitch title · WINDOWS DX12 / LATEST SDK read-outs · [UPDATE] · RESCAN · MENU
 beam         3px scan line (amber + fast while scanning/running)
 filter bar   search · status chips (ALL/NEEDS ACTION/HEALTHY/NO SDK)
              · kind chips (GAMES/SOFTWARE/ALL) · GRID/LIST
@@ -193,6 +230,8 @@ action bar   summary · ALL/NONE · LOG · RESTORE ORIGINALS · the big button
   `preview`, the owner's standing preference) or per-game FORCE… dialog.
 - Steam actions go through `steam://rungameid|validate/<appid>` so the game is
   never launched from this elevated process.
+- `[UPDATE]` exists only while a newer version of the tool is known — it is
+  not chrome. See the updater section.
 - Settings / logs: `%LOCALAPPDATA%\VersaceWaterfall\settings.json`,
   `logs\dx12-YYYYMMDD.log`. Deep/folder-scan finds persist in `extra_roots`.
 
@@ -233,7 +272,8 @@ through `self._loop`, which stops once `_alive` is False.
   `tests/ui_smoke.py` on `windows-latest`, then builds the exe, **starts it**
   (waits for its own log to report the SDK feed and the first scan — a
   `--noconsole` exe that crashes at start-up shows only a dialog) and uploads
-  it as an artifact. Pushing a tag `v*` additionally publishes a GitHub Release
+  it as an artifact. It also freezes and runs `tests/update_harness.py` (see
+  the traps below). Pushing a tag `v*` additionally publishes a GitHub Release
   with the exe and a `.sha256`, using `docs/release-notes/<tag>.md` as the
   body when it exists.
 - Step output that matters (smoke-test verdict, the exe's start-up check, its
@@ -257,14 +297,16 @@ through `self._loop`, which stops once `_alive` is False.
 - Preview is the preferred channel wherever a channel choice exists.
 - Simple workflow over feature surface: advanced things live in MENU /
   Settings / the inspector, never in the main flow.
+- The tool's own updates: notify with a marker, install on a click, never
+  automatically (chosen over notify-only, 2026-11-29).
 - The owner works autonomously-approved: don't stop for confirmation on
   reversible work inside this project.
 
 ## Working on this code
 
 ```
-python -m unittest discover tests     # 74 tests: loader model, engine, store
-python tests/ui_smoke.py              # 64 checks driving the real window, sandboxed
+python -m unittest discover tests     # 106 tests: loader model, engine, store, updater
+python tests/ui_smoke.py              # 75 checks driving the real window, sandboxed
 python agility.py                     # read-only report on the real library
 python cover_art.py                   # live artwork/classification self-test
 BUILD.bat                             # one-file exe in dist\
@@ -289,6 +331,18 @@ BUILD.bat                             # one-file exe in dist\
   harnesses must be event-driven (`app.after` chains), not `update()` polling.
 - PyInstaller with `--specpath` elsewhere resolves `--add-data` relative to the
   spec folder — use absolute paths.
+- **The Settings dialog has a height budget.** The Scale fit cap only promises
+  a 700-unit-tall screen, and a modal can't scroll (one scroll surface). v3.0's
+  dialog was 564 units of client height; adding the Updates section naively
+  made it ~660 and would have pushed SAVE off-screen at 1080p/150%. It is 555
+  now. Add a row there, take one away.
+- **PowerShell variables are case-insensitive** (`$w` *is* `$W`): bit
+  `tools/make_banner.ps1` once.
+- A self-updater can only be proven frozen. `tests/update_harness.py` is built
+  and run by CI (`--onefile --noconsole --uac-admin`): it swaps itself,
+  relaunches, waits for the first copy's `_MEI` folder to vanish, starts Tk and
+  cleans up. Run it locally the same way (without `--uac-admin`) after touching
+  `swap` / `relaunch` / `cleanup`.
 
 ### Things that look like bugs but are not
 

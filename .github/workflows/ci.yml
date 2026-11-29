@@ -134,6 +134,43 @@ jobs:
           Write-Host "::notice title=Built exe::Started, read the SDK feed and finished its first library scan."
           exit 0
 
+      - name: Self-update mechanism (frozen)
+        # The part of the updater that only breaks in a frozen build: renaming
+        # a running one-file exe, putting a new one in its place and starting
+        # it as an independent process. tests/update_harness.py does exactly
+        # that with the app's own updater functions, and reports back.
+        shell: pwsh
+        run: |
+          $root = $PWD.Path
+          pyinstaller --noconfirm --onefile --noconsole --uac-admin `
+            --name update_harness --paths "$root" `
+            --distpath "$root\harness\dist" --workpath "$root\harness\build" `
+            --specpath "$root\harness" "$root\tests\update_harness.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $exe = "$root\harness\dist\update_harness.exe"
+          $res = "$exe.result.json"
+          Start-Process -FilePath $exe
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Get-Date) -lt $deadline -and -not (Test-Path $res)) { Start-Sleep -Seconds 1 }
+          Start-Sleep -Seconds 2
+          $text = '{"ok": false, "error": "the restarted copy never reported back"}'
+          if (Test-Path $res) { $text = Get-Content $res -Raw -Encoding utf8 }
+          taskkill /IM update_harness.exe /F /T *> $null
+
+          $fence = '```'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value @(
+            '### Self-update mechanism (frozen)', '', "${fence}json", $text, $fence)
+          $r = $text | ConvertFrom-Json
+          if (-not $r.ok) {
+            $why = ($text -replace '\s+', ' ')
+            if ($why.Length -gt 900) { $why = $why.Substring(0, 900) }
+            Write-Host "::error title=Self-update mechanism::A frozen exe could not replace itself and restart. $why"
+            exit 1
+          }
+          Write-Host "::notice title=Self-update mechanism::A frozen exe replaced itself, restarted from its own unpack folder and cleaned up."
+          exit 0
+
       - name: Checksum
         shell: pwsh
         run: |

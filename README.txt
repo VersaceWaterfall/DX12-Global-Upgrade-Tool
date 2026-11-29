@@ -1,4 +1,4 @@
-# DX12 Upgrade Tool v3.0
+# DX12 Upgrade Tool v3
 
 ### By VERSACE WATERFALL
 
@@ -107,8 +107,29 @@ original, and it only ever restores a backup Windows would accept.
   about. Anything found is remembered for next time.
 - **SDK versions & library…** — every build Microsoft has published, which ones
   you already have, download or import more.
-- **Settings…** — experimental force mode, display scale, Developer Mode.
+- **Settings…** — experimental force mode, display scale, the update check,
+  Developer Mode.
+- **Check for updates** — ask now whether a newer version of this tool is out.
 - **LOG** (bottom bar) — everything the tool did, also saved to a file.
+
+### Keeping the tool itself up to date
+
+When it starts, the tool asks GitHub whether a newer version has been
+published. If there is one, an **UPDATE** marker appears next to MENU — no
+pop-up, and nothing is downloaded. Click it and you get the choice:
+
+- **DOWNLOAD AND RESTART** fetches the new exe from this project's GitHub
+  releases, checks it against the SHA-256 published with the release, puts it
+  in place of the copy you are running and reopens the tool. Your settings,
+  SDK library and backups are not touched. If the download fails the check it
+  is discarded, and the copy you have carries on working.
+- **RELEASE PAGE** opens the download page so you can do it by hand.
+
+It never installs anything by itself. The start-up check is one small request
+to GitHub, and Settings has a switch to turn it off.
+
+(Version 3.0.0 has no update check. If that is what you have, download the
+newest version once by hand; from then on the tool will tell you.)
 
 ---
 
@@ -165,8 +186,13 @@ blocked. The tool only touches such a game to repair it, or if you explicitly
 override it for that one game.
 
 **Does it need the internet?**
-Only to download a build it doesn't have yet (about 5 MB). Detection, repair
-from backups, and anything already in your library work offline.
+Only to download a build it doesn't have yet (about 5 MB) and to look for a
+newer version of the tool. Detection, repair from backups, and anything
+already in your library work offline.
+
+**Does the tool update itself?**
+It tells you when a newer version is out, and installs it if you click — never
+on its own. See "Keeping the tool itself up to date" above.
 
 **Developer Mode is on and I didn't turn it on.**
 Version 2.3+ of this tool enabled it automatically. Only preview SDK builds
@@ -188,9 +214,10 @@ Pure Python standard library, tkinter UI, single-file exe via PyInstaller. No
 | `agility.py` | PE parsing + the loader model: request, bundled runtime, verdict |
 | `engine.py` | planning and every write, under one invariant |
 | `sdk_store.py` | SDK library: NuGet index, HTTP-range zip fetch, validation |
+| `updater.py` | the tool's own update: check, verified download, swap, restart |
 | `game_library.py` | launcher discovery, icons |
 | `cover_art.py` | cover art (GDI+), game/software classification |
-| `tests/` | 74 unit tests + an end-to-end UI drive, all against synthetic PE files |
+| `tests/` | 106 unit tests + an end-to-end UI drive, all against synthetic PE files |
 
 ### The loader contract, measured
 
@@ -255,6 +282,24 @@ factor follows Windows, is capped by what the screen can hold, and can be
 overridden in Settings or with the `VW_SCALE` environment variable. One
 scrolling surface: the game grid.
 
+### Self-update
+
+`updater.py` reads `releases/latest` from the GitHub API. The source is pinned
+in code — one repository, one asset name, HTTPS, and an asset address that
+must be exactly that repository's. Nothing in the environment, the settings
+file or the command line can redirect it.
+
+The exe is downloaded beside the running one and must match the SHA-256 GitHub
+publishes for it (the API's digest and the `.sha256` file the release workflow
+attaches; when both exist they must agree). That proves the file arrived as
+published. It does not prove who published it — the exe is not code-signed —
+which is why an update is always a click and never automatic.
+
+Windows won't overwrite a running exe but will rename one. So the running copy
+becomes `<exe>.vw_old`, the new one is renamed into place and started as an
+independent process, and the next start deletes the old copy. If the second
+rename fails, the first is undone.
+
 ### Build
 
 ```
@@ -270,13 +315,13 @@ pyinstaller --onefile --noconsole --uac-admin --name "DX12_Global_Upgrade_Tool" 
 ### Tests
 
 ```
-python -m unittest discover tests      (74 tests, no network, no real games)
+python -m unittest discover tests      (106 tests, no network, no real games)
 python tests/ui_smoke.py               (drives the real window in a sandbox)
 python agility.py                      (read-only report on your real library)
 ```
 
 ---
 
-*DX12 Upgrade Tool v3.0 — by VERSACE WATERFALL*
+*DX12 Upgrade Tool v3 — by VERSACE WATERFALL*
 
 *Your games deserved the truth. Now they have it.*

@@ -1,11 +1,11 @@
 @echo off
-title DX12 Upgrade Tool v3.0 - Builder
+title DX12 Upgrade Tool - Builder
 color 0C
 cd /d "%~dp0"
 
 echo.
 echo  +=====================================================+
-echo  ^|   DX12 Upgrade Tool v3.0 -- EXE Builder            ^|
+echo  ^|   DX12 Upgrade Tool -- EXE Builder                 ^|
 echo  ^|   By VERSACE WATERFALL                             ^|
 echo  +=====================================================+
 echo.
@@ -20,7 +20,7 @@ if errorlevel 1 (
 )
 
 :: -- Check required files -----------------------------------------------------
-for %%F in (dx12_upgrade_tool.py ui_kit.py agility.py engine.py sdk_store.py game_library.py cover_art.py medusa.ico README.txt) do (
+for %%F in (dx12_upgrade_tool.py ui_kit.py agility.py engine.py sdk_store.py updater.py game_library.py cover_art.py medusa.ico README.txt) do (
     if not exist "%~dp0%%F" (
         echo  [ERROR] %%F not found^^!
         pause & exit /b 1

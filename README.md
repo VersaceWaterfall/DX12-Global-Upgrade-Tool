@@ -117,6 +117,24 @@ each original as a `.vw_backup` beside the file it replaced, but only if that
 file really was an original, and it only ever restores a backup Windows would
 accept.
 
+## Staying up to date
+
+When it starts, the tool asks GitHub whether a newer version is out. If there
+is one, an **UPDATE** marker appears next to MENU. There is no pop-up, and
+nothing is downloaded until you click it.
+
+**DOWNLOAD AND RESTART** then fetches the new exe from this repository's
+releases, checks it against the SHA-256 published with the release, swaps it in
+for the copy you are running and reopens the tool. Your settings, SDK library
+and backups are not touched. A download that fails the check is discarded, and
+the copy you have carries on working.
+
+It never installs anything by itself, and Settings has a switch that turns the
+start-up check off.
+
+> Version 3.0.0 has no update check. If that is what you have, download the
+> newest version once by hand; from then on the tool tells you.
+
 ## Safety
 
 - **One invariant.** After any operation, the runtime a game will load declares
@@ -178,8 +196,18 @@ kept. Force mode is labelled experimental for a reason.
 <details>
 <summary><b>Does it need the internet?</b></summary>
 
-Only to download a build it doesn't have yet. Detection, repair from backups,
-and anything already in the local library work offline.
+Only to download a build it doesn't have yet, and to look for a newer version
+of the tool. Detection, repair from backups, and anything already in the local
+library work offline.
+</details>
+
+<details>
+<summary><b>Does the tool update itself?</b></summary>
+
+It tells you when a newer version is out, and installs it if you click. It
+never does so on its own: the exe is not code-signed, so a checksum can prove
+the download arrived as published here but not more than that. See
+<a href="#staying-up-to-date">Staying up to date</a>.
 </details>
 
 <details>
@@ -200,13 +228,14 @@ Pure Python standard library with a tkinter interface. No third-party packages.
 | `agility.py` | PE parsing and the loader model: request, bundled runtime, verdict |
 | `engine.py` | Planning and every write, under the invariant above |
 | `sdk_store.py` | SDK library: NuGet index, HTTP-range zip fetch, validation |
+| `updater.py` | The tool's own update: check, verified download, swap, restart |
 | `game_library.py` | Launcher discovery and icons |
 | `cover_art.py` | Cover art and game/software classification |
 | `tests/` | Unit tests and an end-to-end drive of the real window |
 
 ```
 python dx12_upgrade_tool.py            run from source
-python -m unittest discover tests      74 unit tests, no network, no real games
+python -m unittest discover tests      106 unit tests, no network, no real games
 python tests/ui_smoke.py               drives the real window in a sandbox
 python agility.py                      read-only report on your own library
 BUILD.bat                              one-file exe in dist\
