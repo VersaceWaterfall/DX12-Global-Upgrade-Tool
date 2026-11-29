@@ -217,7 +217,7 @@ Pure Python standard library, tkinter UI, single-file exe via PyInstaller. No
 | `updater.py` | the tool's own update: check, verified download, swap, restart |
 | `game_library.py` | launcher discovery, icons |
 | `cover_art.py` | cover art (GDI+), game/software classification |
-| `tests/` | 106 unit tests + an end-to-end UI drive, all against synthetic PE files |
+| `tests/` | 114 unit tests + an end-to-end UI drive, all against synthetic PE files |
 
 ### The loader contract, measured
 
@@ -284,10 +284,14 @@ scrolling surface: the game grid.
 
 ### Self-update
 
-`updater.py` reads `releases/latest` from the GitHub API. The source is pinned
-in code — one repository, one asset name, HTTPS, and an asset address that
-must be exactly that repository's. Nothing in the environment, the settings
-file or the command line can redirect it.
+`updater.py` reads `releases/latest` from the GitHub API. That API allows a
+network address only 60 anonymous requests an hour — shared by everyone behind
+a VPN or campus connection — so when it will not answer, the tool reads the
+same thing from where github.com's own "latest release" link redirects.
+
+The source is pinned in code — one repository, one asset name, HTTPS, and an
+asset address that must be exactly that repository's. Nothing in the
+environment, the settings file or the command line can redirect it.
 
 The exe is downloaded beside the running one and must match the SHA-256 GitHub
 publishes for it (the API's digest and the `.sha256` file the release workflow
@@ -315,7 +319,7 @@ pyinstaller --onefile --noconsole --uac-admin --name "DX12_Global_Upgrade_Tool" 
 ### Tests
 
 ```
-python -m unittest discover tests      (106 tests, no network, no real games)
+python -m unittest discover tests      (114 tests, no network, no real games)
 python tests/ui_smoke.py               (drives the real window in a sandbox)
 python agility.py                      (read-only report on your real library)
 ```

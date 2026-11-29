@@ -57,7 +57,7 @@ from agility import (ST_BROKEN, ST_CURRENT, ST_FORCED, ST_NOSDK, ST_TIDY,
                      ST_UNKNOWN, ST_UPDATE, ST_WINDOWS)
 from ui_kit import Scale, font
 
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.1.1"
 SETTINGS_PATH = os.path.join(sdk_store.STORE_DIR, "settings.json")
 LOG_DIR = os.path.join(sdk_store.STORE_DIR, "logs")
 MAX_LOG_LINES = 2000

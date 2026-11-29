@@ -2,6 +2,8 @@
 updater.py — the tool updating *itself* (nothing to do with the games' SDK).
 
     check(current)        the newest published release, if newer than current
+                          (the API first; github.com's own redirect when the
+                          API will not answer — see latest())
     download(rel, dest)   fetch its exe and verify it before it is trusted
     install_target()      which file an update would replace (frozen builds)
     swap(new, exe)        put the new exe where the running one is
@@ -51,6 +53,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.request
 
 import agility
 import sdk_store
@@ -95,29 +98,56 @@ class Release:
 # ═════════════════════════════════════════════════════════════════════════════
 #  ASKING GITHUB
 # ═════════════════════════════════════════════════════════════════════════════
-def _reason(e):
+NO_RELEASE = "no release has been published"
+
+
+def _reason(e, missing=NO_RELEASE):
     code = getattr(e, "code", None)
     if code in (403, 429):
         return "GitHub is limiting requests from this network; try again later"
     if code == 404:
-        return "no release has been published"
+        return missing
     if code:
         return f"GitHub answered {code}"
     why = getattr(e, "reason", None)
     return f"no connection ({why})" if why else (str(e) or type(e).__name__)
 
 
-def _fetch(get, url, timeout, on_chunk=None):
+def _fetch(get, url, timeout, on_chunk=None, missing=NO_RELEASE):
     try:
         status, _headers, body = get(url, None, timeout, on_chunk)
     except (OSError, http.client.HTTPException, ValueError) as e:
-        why = _reason(e)
+        why = _reason(e, missing)
         if isinstance(e, urllib.error.HTTPError):
             e.close()
         raise UpdateError(why) from None
     if status != 200:
         raise UpdateError(f"the server answered {status}")
     return body
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None                               # surface the 3xx instead
+
+
+def redirect_target(url, timeout=10):
+    """Where `url` redirects to (one hop), without fetching what is behind it.
+    None if it does not redirect."""
+    req = urllib.request.Request(url, method="HEAD",
+                                 headers={"User-Agent": sdk_store.UA})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout):
+            return None
+    except urllib.error.HTTPError as e:
+        try:
+            if e.code in (301, 302, 303, 307, 308):
+                return e.headers.get("Location")
+            raise UpdateError(_reason(e)) from None
+        finally:
+            e.close()
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise UpdateError(_reason(e)) from None
 
 
 def summary_of(markdown, limit=300):
@@ -176,22 +206,56 @@ def parse_release(data):
                    sha, url_of(SHA_NAME))
 
 
+def release_from_tag(tag):
+    """A Release built from nothing but its tag: the asset addresses follow
+    from it. No size, digest or notes — download() then relies on the .sha256
+    file, and refuses if there is none."""
+    version = tag[1:] if tag[:1] in ("v", "V") else tag
+    if not _VERSION_RE.match(version):
+        raise UpdateError(f"unexpected release tag {tag!r}")
+    base = f"{DOWNLOAD_PREFIX}{tag}/"
+    return Release(version, tag, exe_url=base + ASSET_NAME, sha_url=base + SHA_NAME)
+
+
+def latest_from_website(locate=None, timeout=10):
+    """The newest release, read from where github.com/…/releases/latest
+    redirects. Used when the API will not answer."""
+    where = (locate or redirect_target)(f"{RELEASES_URL}/latest", timeout)
+    prefix = f"{RELEASES_URL}/tag/"
+    if not (isinstance(where, str) and where.startswith(prefix)):
+        raise UpdateError(NO_RELEASE)
+    return release_from_tag(where[len(prefix):])
+
+
 def is_newer(candidate, current):
     return agility.semver_key(candidate) > agility.semver_key(current)
 
 
-def latest(get=None, timeout=10):
-    body = _fetch(get or sdk_store.http_get, API_LATEST, timeout)
+def latest(get=None, timeout=10, locate=None):
+    """The newest published release.
+
+    The API is asked first: it also gives the notes, the size and a digest.
+    But it allows a network address only 60 anonymous requests an hour, and a
+    VPN, campus or mobile address shares that with everyone behind it — so
+    when it will not answer, the website's own redirect is used instead.
+    """
     try:
-        data = json.loads(body.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        raise UpdateError("GitHub's answer could not be read") from None
-    return parse_release(data)
+        body = _fetch(get or sdk_store.http_get, API_LATEST, timeout)
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise UpdateError("GitHub's answer could not be read") from None
+        return parse_release(data)
+    except UpdateError as api_error:
+        try:
+            return latest_from_website(locate, timeout)
+        except UpdateError:
+            raise api_error from None
 
 
-def check(current, get=None, timeout=10):
+def check(current, get=None, timeout=10, locate=None):
     """The newest release if it is newer than `current`, else None."""
-    rel = latest(get, timeout)
+    rel = latest(get, timeout, locate)
     return rel if is_newer(rel.version, current) else None
 
 
@@ -220,7 +284,9 @@ def download(rel, dest, get=None, progress=None, timeout=60):
     if rel.exe_sha256:
         expected.add(rel.exe_sha256.lower())
     if rel.sha_url:
-        text = _fetch(get, rel.sha_url, timeout).decode("ascii", "replace")
+        text = _fetch(get, rel.sha_url, timeout, missing=(
+            "the release publishes no checksum, so the download could not be "
+            "verified")).decode("ascii", "replace")
         m = _SHA_RE.search(text)
         if not m:
             raise UpdateError("the published checksum file could not be read")
@@ -239,7 +305,8 @@ def download(rel, dest, get=None, progress=None, timeout=60):
         if progress:
             progress(got[0], rel.exe_size or 0)
 
-    data = _fetch(get, rel.exe_url, timeout, on_chunk)
+    data = _fetch(get, rel.exe_url, timeout, on_chunk,
+                  missing="this release has no Windows build attached")
     if rel.exe_size and len(data) != rel.exe_size:
         raise UpdateError(f"the download is incomplete ({len(data)} of "
                           f"{rel.exe_size} bytes)")

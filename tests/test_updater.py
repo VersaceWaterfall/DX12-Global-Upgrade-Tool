@@ -23,6 +23,21 @@ import updater                                   # noqa: E402
 from updater import UpdateError                  # noqa: E402
 
 EXE = b"MZ" + bytes(range(256)) * 40             # stands in for the real exe
+REAL_REDIRECT_TARGET = updater.redirect_target
+
+
+def _offline(url, timeout=10):
+    raise UpdateError("no connection (this test is offline)")
+
+
+def setUpModule():
+    # check() falls back to github.com when the API fails. No test may reach
+    # the real site: unless a test passes its own `locate`, that path is dead.
+    updater.redirect_target = _offline
+
+
+def tearDownModule():
+    updater.redirect_target = REAL_REDIRECT_TARGET
 
 
 class FakeGitHub:
@@ -65,7 +80,7 @@ class FakeGitHub:
                 on_chunk(half)
                 on_chunk(len(self.served) - half)
             return 200, {}, self.served
-        if url == self.sha_url:
+        if url == self.sha_url and self.sha_file:
             text = self.sha_text or f"{self.sha()}  {updater.ASSET_NAME}\r\n"
             return 200, {}, text.encode("ascii")
         raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
@@ -151,6 +166,133 @@ class WhatIsOffered(unittest.TestCase):
         with self.assertRaises(UpdateError) as cm:
             updater.check("3.1.0", get=limited)
         self.assertIn("limiting", str(cm.exception))
+
+
+class WhenTheApiWillNotAnswer(Temp):
+    """GitHub's API gives a network address 60 anonymous requests an hour; a
+    VPN or campus address shares them. The website's redirect is the way out."""
+
+    NEWEST = f"{updater.RELEASES_URL}/tag/v3.2.0"
+
+    @staticmethod
+    def limited(gh):
+        def get(url, *a):
+            if url == updater.API_LATEST:
+                raise urllib.error.HTTPError(url, 403, "rate limit exceeded", {},
+                                             io.BytesIO(b""))
+            return gh(url, *a)
+        return get
+
+    def test_the_websites_redirect_says_what_is_newest(self):
+        gh, asked = FakeGitHub("v3.2.0"), []
+
+        def locate(url, timeout):
+            asked.append(url)
+            return self.NEWEST
+        rel = updater.check("3.1.0", get=self.limited(gh), locate=locate)
+        self.assertEqual(asked, [f"{updater.RELEASES_URL}/latest"])
+        self.assertEqual((rel.version, rel.tag), ("3.2.0", "v3.2.0"))
+        self.assertEqual((rel.exe_url, rel.sha_url), (gh.exe_url, gh.sha_url))
+        self.assertEqual(rel.page_url, self.NEWEST)
+        self.assertIsNone(rel.exe_sha256)
+        self.assertIsNone(rel.exe_size)
+        self.assertIsNone(updater.check("3.2.0", get=self.limited(gh), locate=locate))
+
+    def test_a_download_found_that_way_is_still_verified(self):
+        gh = FakeGitHub("v3.2.0")
+        get = self.limited(gh)
+        rel = updater.check("3.1.0", get=get, locate=lambda u, t: self.NEWEST)
+        dest = updater.download(rel, self.path("a" + updater.UPDATE_EXT), get=get)
+        with open(dest, "rb") as f:
+            self.assertEqual(f.read(), EXE)
+        gh.served = EXE[:-1] + b"\x00"
+        with self.assertRaises(UpdateError) as cm:
+            updater.download(rel, self.path("b" + updater.UPDATE_EXT), get=get)
+        self.assertIn("SHA-256", str(cm.exception))
+        self.assertFalse(os.path.exists(self.path("b" + updater.UPDATE_EXT)))
+
+    def test_without_a_checksum_file_there_is_then_no_update(self):
+        gh = FakeGitHub("v3.2.0", sha_file=False)
+        get = self.limited(gh)
+        rel = updater.check("3.1.0", get=get, locate=lambda u, t: self.NEWEST)
+        with self.assertRaises(UpdateError) as cm:
+            updater.download(rel, self.path("a" + updater.UPDATE_EXT), get=get)
+        self.assertIn("checksum", str(cm.exception))
+        self.assertNotIn(gh.exe_url, gh.calls)
+
+    def test_a_redirect_that_is_not_a_release_of_this_project_is_ignored(self):
+        for where in ("https://evil.example/releases/tag/v9.9.9",
+                      "https://github.com/someone-else/DX12-Global-Upgrade-Tool"
+                      "/releases/tag/v9.9.9",
+                      updater.RELEASES_URL, None, 5,
+                      f"{updater.RELEASES_URL}/tag/nightly",
+                      f"{updater.RELEASES_URL}/tag/v9.9.9/../../x",
+                      f"{updater.RELEASES_URL}/tag/v9.9.9?x=1"):
+            with self.assertRaises(UpdateError, msg=where) as cm:
+                updater.check("3.1.0", get=self.limited(FakeGitHub()),
+                              locate=lambda u, t, where=where: where)
+            self.assertIn("limiting", str(cm.exception))   # the API's reason stands
+
+    def test_the_api_is_used_when_it_answers(self):
+        asked = []
+        rel = updater.check("3.1.0", get=FakeGitHub("v3.2.0"),
+                            locate=lambda u, t: asked.append(u))
+        self.assertEqual(rel.summary, "Adds a thing.")
+        self.assertEqual(asked, [])
+
+
+class RedirectLookup(unittest.TestCase):
+    """redirect_target() itself, against a server on this machine."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                if self.path == "/latest":
+                    self.send_response(302)
+                    self.send_header("Location", "http://example.invalid/tag/v1.2.3")
+                elif self.path == "/plain":
+                    self.send_response(200)
+                else:
+                    self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_GET(self):                     # a followed redirect would land here
+                cls.followed.append(self.path)
+                self.do_HEAD()
+
+            def log_message(self, *a):
+                pass
+
+        cls.followed = []
+        cls.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(5)
+
+    def test_it_reports_the_target_without_going_there(self):
+        self.assertEqual(REAL_REDIRECT_TARGET(self.base + "/latest", 5),
+                         "http://example.invalid/tag/v1.2.3")
+        self.assertEqual(self.followed, [])
+
+    def test_no_redirect_is_none(self):
+        self.assertIsNone(REAL_REDIRECT_TARGET(self.base + "/plain", 5))
+
+    def test_an_error_is_an_update_error(self):
+        with self.assertRaises(UpdateError):
+            REAL_REDIRECT_TARGET(self.base + "/missing", 5)
+        with self.assertRaises(UpdateError):
+            REAL_REDIRECT_TARGET("http://127.0.0.1:9/latest", 2)
 
 
 class ReleaseNotesSummary(unittest.TestCase):

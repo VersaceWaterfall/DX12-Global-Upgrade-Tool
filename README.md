@@ -235,7 +235,7 @@ Pure Python standard library with a tkinter interface. No third-party packages.
 
 ```
 python dx12_upgrade_tool.py            run from source
-python -m unittest discover tests      106 unit tests, no network, no real games
+python -m unittest discover tests      114 unit tests, no network, no real games
 python tests/ui_smoke.py               drives the real window in a sandbox
 python agility.py                      read-only report on your own library
 BUILD.bat                              one-file exe in dist\

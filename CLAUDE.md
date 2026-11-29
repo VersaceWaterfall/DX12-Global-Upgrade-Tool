@@ -159,6 +159,13 @@ RESCAN → click → dialog → **DOWNLOAD AND RESTART** → `download()` → `s
   switch that redirects it, not even for testing** — an elevated process reads
   the unelevated user's environment. `test_the_update_source_is_pinned` guards
   this.
+- `latest()` asks the API first (notes, size, digest), then falls back to
+  where `github.com/<repo>/releases/latest` redirects (`redirect_target`, a
+  HEAD that is not followed) and builds the asset URLs from the tag. Reason:
+  the API gives an IP **60 anonymous requests an hour**, shared by everyone
+  behind a VPN/campus address. Found the hard way — status-polling the API
+  during the v3.1.0 release used the dev box's allowance up. So: never poll
+  `api.github.com` in a loop; read `github.com` pages for CI status instead.
 - `download()` needs a published checksum (API `digest` and/or the `.sha256`
   asset; both present must agree), exact size, `MZ`, then SHA-256. Anything
   else → `UpdateError`, nothing left on disk.
@@ -305,7 +312,7 @@ through `self._loop`, which stops once `_alive` is False.
 ## Working on this code
 
 ```
-python -m unittest discover tests     # 106 tests: loader model, engine, store, updater
+python -m unittest discover tests     # 114 tests: loader model, engine, store, updater
 python tests/ui_smoke.py              # 75 checks driving the real window, sandboxed
 python agility.py                     # read-only report on the real library
 python cover_art.py                   # live artwork/classification self-test
